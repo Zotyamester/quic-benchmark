@@ -5,9 +5,12 @@ edition = "2024"
 
 [dependencies]
 quinn = ">=0.11"
+quinn-proto = ">=0.11"
 rustls = { version = "0.23", features = ["ring"] }
 rcgen = "0.14"
+url = "2.5"
 tokio = { version = "1", features = ["full"] }
+clap = { version = "4.6", features = ["derive"] }
 
 [patch.crates-io]
 quinn = { git = "https://github.com/Zotyamester/quinn.git", branch = "l4s" }
