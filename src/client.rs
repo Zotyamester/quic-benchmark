@@ -58,17 +58,9 @@ pub fn generate_client_config(
         .with_no_client_auth();
 
     let mut client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(crypto)?));
-
     client_config.transport_config(Arc::new(transport));
 
     Ok(client_config)
-}
-
-pub async fn make_client(config: ClientConfig) -> Result<Endpoint, Box<dyn Error>> {
-    let endpoint = Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into())?;
-    endpoint.set_default_client_config(config);
-
-    Ok(endpoint)
 }
 
 pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
@@ -77,23 +69,20 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
     }
 
     let (host, addr) = opt.destination().await?;
-
-    let transport_config = opt.common.build_transport_config()?;
-    let client_config = generate_client_config(transport_config)?;
-    let endpoint = make_client(client_config).await?;
-
     println!("Running client connecting to {:?}", addr);
 
-    let connection = endpoint.connect(addr, host)?.await?;
+    let client_config = generate_client_config(opt.common.build_transport_config()?)?;
+    let endpoint = Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into())?;
+    let connection = endpoint.connect_with(client_config, addr, host)?.await?;
 
     let mut stream = connection.open_uni().await?;
 
     let start = Instant::now();
-
     stream.write_all(&DATA).await?;
-    stream.finish()?;
-
     let elapsed = start.elapsed();
+
+    stream.finish().unwrap();
+    _ = stream.stopped().await;
 
     let bytes = DATA.len();
     let time = elapsed.as_nanos() as f64 / 1e9;
@@ -103,6 +92,10 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
         "Transmitted {} bytes in {} seconds ({} Mbps)",
         bytes, time, throughput
     );
+
+    connection.close(0u32.into(), b"done");
+
+    endpoint.wait_idle().await;
 
     Ok(())
 }

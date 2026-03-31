@@ -1,13 +1,8 @@
-use std::{
-    error::Error,
-    io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    time::Duration,
-};
+use std::{error::Error, io, u64};
 
 use clap::{Parser, ValueEnum};
 use quinn::{
-    TransportConfig,
+    TransportConfig, VarInt,
     congestion::{self, ControllerFactory},
     rustls::crypto::CryptoProvider,
 };
@@ -103,6 +98,12 @@ impl CommonOpt {
             transport.congestion_controller_factory(cong_alg.build());
         }
 
+        transport.stream_receive_window(VarInt::MAX);
+
+        transport.receive_window(VarInt::MAX);
+
+        transport.send_window(u64::MAX);
+
         transport.enable_ecn(self.ecn.into());
 
         Ok(transport)
@@ -149,5 +150,5 @@ pub fn throughput_in_mbps(size_in_bytes: usize, time_in_seconds: f64) -> f64 {
     size_in_bytes as f64 / time_in_seconds / 1_000_000.0
 }
 
-const N: usize = 1024 * 1024; // ~1M
+pub const N: usize = 10 * 1024 * 1024; // ~10M
 pub const DATA: [u8; N] = [69; N];

@@ -3,7 +3,7 @@ use std::{error::Error, net::SocketAddr, time::Instant};
 use clap::Parser;
 use quinn::{Endpoint, ServerConfig};
 
-use crate::common::{CommonOpt, DATA, generate_self_signed_cert, throughput_in_mbps};
+use crate::common::{CommonOpt, DATA, N, generate_self_signed_cert, throughput_in_mbps};
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
@@ -32,15 +32,18 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
     while let Some(conn) = endpoint.accept().await {
         let connection = conn.await?;
+        println!("{} connected", connection.remote_address());
 
         let mut stream = connection.accept_uni().await?;
 
+        println!("Begin reading");
+        let mut data = vec![0; N];
+
         let start = Instant::now();
-
-        let mut data: [u8; 1024 * 1024] = [0; 1024 * 1024];
         stream.read_exact(&mut data).await?;
-
         let elapsed = start.elapsed();
+
+        println!("Done reading");
 
         if data != DATA {
             panic!("corrupted data bytes");
@@ -55,6 +58,14 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
             bytes, time, throughput
         );
     }
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {
+            endpoint.close(0u32.into(), b"done");
+        }
+    }
+
+    endpoint.wait_idle().await;
 
     Ok(())
 }
