@@ -149,6 +149,3 @@ impl CongestionAlgorithm {
 pub fn throughput_in_mbps(size_in_bytes: usize, time_in_seconds: f64) -> f64 {
     size_in_bytes as f64 / time_in_seconds / 1_000_000.0
 }
-
-pub const N: usize = 10 * 1024 * 1024; // ~10M
-pub const DATA: [u8; N] = [69; N];

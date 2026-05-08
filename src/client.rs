@@ -10,9 +10,10 @@ use quinn::{
     ClientConfig, Endpoint, TransportConfig,
     crypto::rustls::{NoInitialCipherSuite, QuicClientConfig},
 };
+use tokio::io::AsyncWriteExt;
 use url::Url;
 
-use crate::common::{CommonOpt, DATA, SkipServerVerification, throughput_in_mbps};
+use crate::common::{CommonOpt, SkipServerVerification, throughput_in_mbps};
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
@@ -23,6 +24,9 @@ pub struct Opt {
     /// Override DNS resolution for host
     #[clap(long)]
     ip: Option<IpAddr>,
+    /// Size of transferred data in bytes (default: 1048576, i.e., 1 MB)
+    #[clap(long, default_value = "1048576")]
+    data_size: u64,
     /// Common options
     #[command(flatten)]
     common: CommonOpt,
@@ -77,14 +81,35 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
     let mut stream = connection.open_uni().await?;
 
+    stream.write_u64(opt.data_size).await?;
+
+    let bytes = opt.data_size.try_into()?;
+    let chunk_size = connection.max_datagram_size().unwrap_or(1200);
+    let chunk = vec![42u8; chunk_size];
+
     let start = Instant::now();
-    stream.write_all(&DATA).await?;
+    let mut offset = 0;
+    while offset < bytes {
+        let actual_chunk_size = chunk_size.min(bytes - offset);
+
+        let period_start = Instant::now();
+        stream.write_all(&chunk[..actual_chunk_size]).await?;
+        let elapsed_in_period = period_start.elapsed();
+
+        let time = elapsed_in_period.as_nanos() as f64 / 1e9;
+        let throughput = throughput_in_mbps(actual_chunk_size, time);
+        println!(
+            "Period: Transmitted {} bytes in {} seconds ({} Mbps)",
+            actual_chunk_size, time, throughput
+        );
+
+        offset += chunk_size;
+    }
     let elapsed = start.elapsed();
 
     stream.finish().unwrap();
     _ = stream.stopped().await;
 
-    let bytes = DATA.len();
     let time = elapsed.as_nanos() as f64 / 1e9;
     let throughput = throughput_in_mbps(bytes, time);
 

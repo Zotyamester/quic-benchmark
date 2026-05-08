@@ -2,8 +2,9 @@ use std::{error::Error, net::SocketAddr, time::Instant};
 
 use clap::Parser;
 use quinn::{Endpoint, ServerConfig};
+use tokio::io::AsyncReadExt;
 
-use crate::common::{CommonOpt, DATA, N, generate_self_signed_cert, throughput_in_mbps};
+use crate::common::{CommonOpt, generate_self_signed_cert, throughput_in_mbps};
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
@@ -36,8 +37,10 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
         let mut stream = connection.accept_uni().await?;
 
+        let n = stream.read_u64().await?.try_into()?;
+
         println!("Begin reading");
-        let mut data = vec![0; N];
+        let mut data = vec![0; n];
 
         let start = Instant::now();
         stream.read_exact(&mut data).await?;
@@ -45,11 +48,7 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
         println!("Done reading");
 
-        if data != DATA {
-            panic!("corrupted data bytes");
-        }
-
-        let bytes = DATA.len();
+        let bytes = data.len();
         let time = elapsed.as_nanos() as f64 / 1e9;
         let throughput = throughput_in_mbps(bytes, time);
 
