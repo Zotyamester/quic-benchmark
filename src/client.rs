@@ -5,6 +5,7 @@ use std::{
     time::Instant,
 };
 
+use bytes::Bytes;
 use clap::Parser;
 use quinn::{
     ClientConfig, Endpoint, TransportConfig,
@@ -98,15 +99,17 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
     let bytes = opt.data_size.try_into()?;
     let chunk_size = 64 * 1024; // 64 KiB chunk
-    let chunk = vec![42u8; chunk_size];
+    let chunk = Bytes::from(vec![42u8; chunk_size]);
 
     let start = Instant::now();
-    let mut offset = 0;
-    while offset < bytes {
-        let actual_chunk_size = chunk_size.min(bytes - offset);
-        stream.write_all(&chunk[..actual_chunk_size]).await?;
-        offset += actual_chunk_size;
+
+    let mut remaining: u64 = opt.data_size.try_into()?;
+    while remaining > 0 {
+        let chunk_len = remaining.min(chunk.len() as u64) as usize;
+        stream.write_chunk(chunk.slice(0..chunk_len)).await?;
+        remaining -= chunk_len as u64;
     }
+
     let elapsed = start.elapsed();
 
     stream.finish().unwrap();

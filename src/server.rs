@@ -1,5 +1,6 @@
 use std::{error::Error, net::SocketAddr, time::Instant};
 
+use bytes::Bytes;
 use clap::Parser;
 use quinn::{Endpoint, ServerConfig};
 use tokio::io::AsyncReadExt;
@@ -52,19 +53,20 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
         let n: usize = stream.read_u64().await?.try_into()?;
 
         let start = Instant::now();
-        let mut read_bytes = 0;
-        let mut buf = vec![0u8; 64 * 1024]; // 64 KiB buffer
-        while read_bytes < n {
-            let limit = buf.len().min(n - read_bytes);
-            match stream.read(&mut buf[..limit]).await? {
-                Some(bytes_read) => {
-                    read_bytes += bytes_read;
-                }
-                None => {
-                    return Err("Stream closed prematurely".into());
-                }
-            }
-        }
+
+        #[rustfmt::skip]
+        let mut bufs = [
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+            Bytes::new(), Bytes::new(), Bytes::new(), Bytes::new(),
+        ];
+        while stream.read_chunks(&mut bufs[..]).await?.is_some() {}
+
         let elapsed = start.elapsed();
 
         let time = elapsed.as_nanos() as f64 / 1e9;
