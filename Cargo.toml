@@ -11,6 +11,7 @@ rcgen = "0.14"
 url = "2.5"
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4.6", features = ["derive"] }
+socket2 = "0.5"
 
 [patch.crates-io]
 quinn = { git = "https://github.com/Zotyamester/quinn.git", branch = "l4s" }

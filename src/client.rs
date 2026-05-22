@@ -76,7 +76,20 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
     println!("Running client connecting to {:?}", addr);
 
     let client_config = generate_client_config(opt.common.build_transport_config()?)?;
-    let endpoint = Endpoint::client((Ipv6Addr::UNSPECIFIED, 0).into())?;
+
+    let std_sock = std::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
+    let socket = socket2::Socket::from(std_sock);
+    socket.set_recv_buffer_size(64 * 1024 * 1024)?; // 20 MiB
+    socket.set_send_buffer_size(64 * 1024 * 1024)?; // 20 MiB
+    let std_sock: std::net::UdpSocket = socket.into();
+
+    let endpoint = Endpoint::new(
+        quinn::EndpointConfig::default(),
+        None,
+        std_sock,
+        std::sync::Arc::new(quinn::TokioRuntime),
+    )?;
+
     let connection = endpoint.connect_with(client_config, addr, host)?.await?;
 
     let mut stream = connection.open_uni().await?;
@@ -84,26 +97,15 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
     stream.write_u64(opt.data_size).await?;
 
     let bytes = opt.data_size.try_into()?;
-    let chunk_size = connection.max_datagram_size().unwrap_or(1200);
+    let chunk_size = 64 * 1024; // 64 KiB chunk
     let chunk = vec![42u8; chunk_size];
 
     let start = Instant::now();
     let mut offset = 0;
     while offset < bytes {
         let actual_chunk_size = chunk_size.min(bytes - offset);
-
-        let period_start = Instant::now();
         stream.write_all(&chunk[..actual_chunk_size]).await?;
-        let elapsed_in_period = period_start.elapsed();
-
-        let time = elapsed_in_period.as_nanos() as f64 / 1e9;
-        let throughput = throughput_in_mbps(actual_chunk_size, time);
-        println!(
-            "Period: Transmitted {} bytes in {} seconds ({} Mbps)",
-            actual_chunk_size, time, throughput
-        );
-
-        offset += chunk_size;
+        offset += actual_chunk_size;
     }
     let elapsed = start.elapsed();
 

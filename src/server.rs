@@ -25,9 +25,21 @@ pub fn generate_server_config() -> Result<ServerConfig, rustls::Error> {
 }
 
 pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
-    let server_config = generate_server_config()?;
+    let mut server_config = generate_server_config()?;
+    server_config.transport_config(std::sync::Arc::new(opt.common.build_transport_config()?));
 
-    let endpoint = Endpoint::server(server_config, opt.listen)?;
+    let std_sock = std::net::UdpSocket::bind(opt.listen)?;
+    let socket = socket2::Socket::from(std_sock);
+    socket.set_recv_buffer_size(128 * 1024 * 1024)?; // 128 MiB
+    socket.set_send_buffer_size(128 * 1024 * 1024)?; // 128 MiB
+    let std_sock: std::net::UdpSocket = socket.into();
+
+    let endpoint = Endpoint::new(
+        quinn::EndpointConfig::default(),
+        Some(server_config),
+        std_sock,
+        std::sync::Arc::new(quinn::TokioRuntime),
+    )?;
 
     println!("Running server at address {:?}", opt.listen);
 
@@ -37,24 +49,30 @@ pub async fn run(opt: Opt) -> Result<(), Box<dyn Error>> {
 
         let mut stream = connection.accept_uni().await?;
 
-        let n = stream.read_u64().await?.try_into()?;
-
-        println!("Begin reading");
-        let mut data = vec![0; n];
+        let n: usize = stream.read_u64().await?.try_into()?;
 
         let start = Instant::now();
-        stream.read_exact(&mut data).await?;
+        let mut read_bytes = 0;
+        let mut buf = vec![0u8; 64 * 1024]; // 64 KiB buffer
+        while read_bytes < n {
+            let limit = buf.len().min(n - read_bytes);
+            match stream.read(&mut buf[..limit]).await? {
+                Some(bytes_read) => {
+                    read_bytes += bytes_read;
+                }
+                None => {
+                    return Err("Stream closed prematurely".into());
+                }
+            }
+        }
         let elapsed = start.elapsed();
 
-        println!("Done reading");
-
-        let bytes = data.len();
         let time = elapsed.as_nanos() as f64 / 1e9;
-        let throughput = throughput_in_mbps(bytes, time);
+        let throughput = throughput_in_mbps(n, time);
 
         println!(
             "Received {} bytes in {} seconds ({} Mbps)",
-            bytes, time, throughput
+            n, time, throughput
         );
     }
 
